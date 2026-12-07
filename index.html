@@ -2365,6 +2365,33 @@ function handleUserInput(text){ trackMessage("user", text);
   // 捕获快捷标签点击标记后立即重置（只影响本次调用）
   const quickTag = _quickTagClicked;
   _quickTagClicked = false;
+
+  // ===== 先算 V2 置信度 + 渲染徽章（所有路径都要渲染，包括 boundary/anomaly 拦截） =====
+  const domainKey = ({'拖延':'delay','焦虑':'anxiety','内耗':'internal','表达':'express','情商':'eq'})[curDomain.name] || 'anxiety';
+  const conf = calcConfidenceV2(text, domainKey, quickTag, _aiHistory.length);
+  _currentConfidence = conf.level;
+  // 渲染徽章
+  let confBadge = document.getElementById('chatConfBadge');
+  if(!confBadge){
+    const chatHead = document.querySelector('.chat-head');
+    if(chatHead){
+      confBadge = document.createElement('span');
+      confBadge.id = 'chatConfBadge';
+      confBadge.style.cssText = 'margin-left:8px;padding:2px 8px;border-radius:100px;font-size:10px;font-family:var(--display);letter-spacing:.08em';
+      const hInfo = chatHead.querySelector('.h-info');
+      if(hInfo){ hInfo.appendChild(confBadge); } else { chatHead.appendChild(confBadge); }
+    }
+  }
+  if(confBadge){
+    const dot = {L1:'🔴',L2:'⚪',L3:'🟡',L4:'🟢'}[conf.level] || '⚪';
+    const label = conf.label.split(' · ')[0];
+    confBadge.textContent = `${dot} ${label}`;
+    const ds = conf.dimensionScores;
+    confBadge.title = `维度: 事件${ds.anchor}/3 情绪${ds.emotion}/3 行为${ds.behavior}/3 背景${ds.context}/3 域匹配${ds.domainMatch}/3 → ${conf.strategy} (${conf.score}/15)`;
+    confBadge.style.background = ({L1:'rgba(184,64,64,.12)',L2:'rgba(107,142,111,.08)',L3:'rgba(184,159,107,.18)',L4:'rgba(107,142,111,.14)'})[conf.level] || 'rgba(107,142,111,.08)';
+    confBadge.style.color = ({L1:'var(--vermillion)',L2:'var(--ink-faint)',L3:'var(--gold-dark)',L4:'var(--ink-soft)'})[conf.level] || 'var(--ink-faint)';
+  }
+
   // Step 0: Check for boundary violations first (crisis, medical, legal, finance, violence)
   const boundaryCheck=detectBoundaryViolation(text);
   if(boundaryCheck){
@@ -2391,44 +2418,6 @@ function handleUserInput(text){ trackMessage("user", text);
     return;
   }
   
-  // Step 0.3: V2 置信度计算 — 五维度独立打分
-  const domainKey = ({'拖延':'delay','焦虑':'anxiety','内耗':'internal','表达':'express','情商':'eq'})[curDomain.name] || 'anxiety';
-
-  // V2: 历史消息数传递给 context 维度补分
-  const conf = calcConfidenceV2(text, domainKey, quickTag, _aiHistory.length);
-  _currentConfidence = conf.level;
-
-  // Update confidence badge in header — V2 等级 + 策略说明
-  let confBadge = document.getElementById('chatConfBadge');
-  // 刚进入问诊面板时徽章不存在, 由首次 sendMessage 创建
-  if(!confBadge){
-    const chatHead = document.querySelector('.chat-head');
-    if(chatHead){
-      confBadge = document.createElement('span');
-      confBadge.id = 'chatConfBadge';
-      confBadge.style.cssText = 'margin-left:8px;padding:2px 8px;border-radius:100px;font-size:10px;font-family:var(--display);letter-spacing:.08em';
-      const hInfo = chatHead.querySelector('.h-info');
-      if(hInfo){ hInfo.appendChild(confBadge); }
-      else { chatHead.appendChild(confBadge); }
-    }
-  }
-  if(confBadge){
-    const levelStyle = {
-      'L4': { bg:'rgba(107,142,111,.14)', fg:'#4a6b54', dot:'🟢' },
-      'L3': { bg:'rgba(184,159,107,.16)', fg:'#8a7743', dot:'🟡' },
-      'L2': { bg:'rgba(184,159,107,.10)', fg:'#9a8a5a', dot:'⚪' },
-      'L1': { bg:'rgba(184,64,64,.12)',   fg:'#9A3434', dot:'🔴' }
-    };
-    const s = levelStyle[conf.level] || levelStyle['L2'];
-    // 分数只藏在 hover title 里, 徽章本身只显示等级 (去掉"· xxx"后缀)
-    confBadge.textContent = `${s.dot} ${conf.label.split(' · ')[0]}`;
-    confBadge.style.background = s.bg;
-    confBadge.style.color = s.fg;
-    // hover 显示五维度详情
-    const ds = conf.dimensionScores;
-    confBadge.title = `维度: 事件${ds.anchor}/3 情绪${ds.emotion}/3 行为${ds.behavior}/3 背景${ds.context}/3 域匹配${ds.domainMatch}/3 → ${conf.strategy}`;
-  }
-
   // V2 deviation 替代旧 detectDiagnosticDeviation
   if(conf.deviation && chatStep === 1){
     // 统一完整提示：带域切换按钮 + 推荐 ⭐
