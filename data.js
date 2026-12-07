@@ -1,9 +1,39 @@
-/* ========== 纸上良方 · 本地数据层 v2.1 ========== */
+/* ========== 纸上良方 · 数据层 v3.0 (KV 云同步 + localStorage 兜底) ========== */
 var BookPillData = (function(){
   var KEY = 'bookpill_submissions';
   var CONTRIBUTOR_PROFILE_KEY = 'bookpill_contributor_profile_v2';
 
-  function _read(){
+  // ===== 云端同步层 =====
+  var CLOUD_API = '/api';
+  var _cloudCache = null;       // 内存缓存（从 KV 拉下来的完整列表）
+  var _cloudLoaded = false;     // 是否尝试拉过云端
+  var _cloudEnabled = false;   // KV 是否可用（环境是否绑定）
+
+  // 启动时自动拉云端数据（非阻塞，立即返回 localStorage 兜底）
+  function loadCloudCache(){
+    if(_cloudLoaded) return;
+    _cloudLoaded = true;
+    fetch(CLOUD_API + '/list?limit=500')
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if(d && d.ok && Array.isArray(d.items) && d.items.length > 0){
+          _cloudCache = d.items.sort(function(a,b){ return new Date(b.createdAt) - new Date(a.createdAt); });
+          _cloudEnabled = true;
+          // 云端有数据但 localStorage 是空的 → 用云端数据写回 localStorage 让导出/统计也能工作
+          var local = _readRaw();
+          if(!local.length) _writeRaw(_cloudCache);
+        } else if(d && d.error === 'KV_NOT_BOUND'){
+          // 用户还没绑 KV，静默降级为纯 localStorage
+          console.log('[BookPill] KV not bound, using localStorage only');
+        } else if(d && d.ok && d.items.length === 0){
+          // KV 绑了但还没数据，等用户本地 add 时会自动同步上去
+          _cloudEnabled = true;
+        }
+      })
+      .catch(function(){ /* 网络错误，静默降级 */ });
+  }
+
+  function _readRaw(){
     try{
       var raw = localStorage.getItem(KEY);
       if(!raw) return [];
@@ -11,6 +41,41 @@ var BookPillData = (function(){
       return Array.isArray(data) ? data : [];
     }catch(e){ return []; }
   }
+
+  function _writeRaw(arr){
+    try{ localStorage.setItem(KEY, JSON.stringify(arr)); return true; }
+    catch(e){ return false; }
+  }
+
+  function _read(){
+    // 云端优先（KV 可用且有数据），否则兜底 localStorage
+    if(_cloudCache) return _cloudCache.slice();
+    return _readRaw();
+  }
+
+  function _write(arr){
+    _writeRaw(arr);
+    // 同步更新内存缓存（如果云端可用）
+    if(_cloudLoaded && arr) _cloudCache = arr.slice();
+  }
+
+  // 异步推送单个提交到 KV（不阻塞 UI）
+  function _syncOne(item){
+    if(!_cloudEnabled) return;  // KV 没绑就不推
+    if(!item || !item.id) return;
+    fetch(CLOUD_API + '/submit', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(item)
+    }).catch(function(){});  // 静默失败
+  }
+
+  function _id(){
+    return 'sub_' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+  }
+
+  // IIFE 初始化：拉云端缓存（后台进行，不阻塞）
+  loadCloudCache();
 
 
 var TAG_DICTIONARY = [
@@ -38,18 +103,6 @@ var TAG_DICTIONARY = [
   { tag: '焦虑', keywords: ['焦虑','焦虑症','恐慌','担心'] },
   { tag: '职场', keywords: ['职场','工作','职业','社畜','打工'] }
 ];
-
-
-  function _write(arr){
-    try{
-      localStorage.setItem(KEY, JSON.stringify(arr));
-      return true;
-    }catch(e){ return false; }
-  }
-
-  function _id(){
-    return 'sub_' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
-  }
 
   /* ========== CRUD ========== */
 
@@ -94,6 +147,7 @@ var TAG_DICTIONARY = [
     };
     arr.push(item);
     _write(arr);
+    _syncOne(item);  // 异步推送到 KV
     return item;
   }
 
@@ -106,6 +160,7 @@ var TAG_DICTIONARY = [
     }
     arr[idx].updatedAt = new Date().toISOString();
     _write(arr);
+    _syncOne(arr[idx]);  // 更新也推 KV (同 id 覆盖)
     return arr[idx];
   }
 
