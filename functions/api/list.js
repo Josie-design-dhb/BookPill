@@ -77,3 +77,5 @@ export async function onRequest(context) {
     return new Response(JSON.stringify({ok:false, error:String(e)}), {status:500, headers: corsHeaders});
   }
 }
+
+// Redeploy triggered: GITHUB_TOKEN should now be available
