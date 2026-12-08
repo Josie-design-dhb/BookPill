@@ -10,6 +10,21 @@ const FILE_PATH = 'data/community-submissions.json';
 const BRANCH = 'main';
 const MAX_RETRIES = 3;
 
+// UTF-8 safe base64 (Workers 原生 btoa 只支持 Latin1)
+function toBase64(obj) {
+  const json = JSON.stringify(obj, null, 2);
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  bytes.forEach(b => bin += String.fromCharCode(b));
+  return btoa(bin);
+}
+function fromBase64(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
 async function githubGet(env) {
   const res = await fetch(`https://api.github.com/repos/${REPO}/contents/${FILE_PATH}?ref=${BRANCH}`, {
     headers: {
@@ -21,13 +36,13 @@ async function githubGet(env) {
   if (res.status === 404) return { sha: null, content: [] };
   if (!res.ok) throw new Error(`GitHub API ${res.status}`);
   const data = await res.json();
-  return { sha: data.sha, content: JSON.parse(atob(data.content)) };
+  return { sha: data.sha, content: fromBase64(data.content) };
 }
 
 async function githubPut(env, newContent, sha) {
   const body = {
     message: `[BookPill] 更新社区数据 (${new Date().toISOString()})`,
-    content: btoa(JSON.stringify(newContent, null, 2)),
+    content: toBase64(newContent),
     branch: BRANCH
   };
   if (sha) body.sha = sha;

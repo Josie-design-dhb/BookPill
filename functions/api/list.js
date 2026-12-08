@@ -9,6 +9,13 @@ const REPO = 'Josie-design-dhb/BookPill';
 const FILE_PATH = 'data/community-submissions.json';
 const BRANCH = 'main';
 
+function fromBase64(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
 async function githubGet(env) {
   const res = await fetch(`https://api.github.com/repos/${REPO}/contents/${FILE_PATH}?ref=${BRANCH}`, {
     headers: {
@@ -21,7 +28,7 @@ async function githubGet(env) {
   if (res.status === 404) return { sha: null, content: [] };  // 文件还不存在，第一次访问
   if (!res.ok) throw new Error(`GitHub API ${res.status}`);
   const data = await res.json();
-  const content = JSON.parse(atob(data.content));
+  const content = fromBase64(data.content);
   return { sha: data.sha, content };
 }
 
